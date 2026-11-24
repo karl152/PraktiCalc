@@ -703,7 +703,7 @@ class ExtensionWindow(wx.Frame):
             return
         # Updates for embedded extensions
         BuiltInExtensions = {
-            "ExtensionManager": "0.1",
+            "ExtensionManager": "0.2",
             "DecimalConverter": "2.0"
             }
         Updaters = (self.updateExtensionManager, self.updateDecimalConverter)
@@ -799,24 +799,109 @@ class ExtensionWindow(wx.Frame):
 # Copyright (C) 2026 Karl Wesseler
 # SPDX-License-Identifier: GPL-3.0-only
 
-import wx, subprocess, shutil
+import wx, wx.adv, subprocess, shutil, platform, webbrowser, configparser
+from pathlib import Path
 
 class ExtensionManager(wx.Panel):
     def __init__(self, tabs, parent, mainWin, calculator, dialog):
         super().__init__(tabs)
-        self.label = wx.StaticText(self, label="Welcome, this is the new extension system.\nWell, there is no documentation and no extensions so far...\nThis is a placeholder for the new extension manager.")
-        self.btn = wx.Button(self, label="Open extension folder")
-        self.btn.Bind(wx.EVT_BUTTON, lambda _: subprocess.Popen(["xdg-open", str(parent.FolderPath)]))
-        if not shutil.which("xdg-open"):
-            self.btn.Disable()
+        self.Splitter = wx.SplitterWindow(self)
+        # Left Frame
+        self.LeftFrame = wx.Panel(self.Splitter)
+        self.ExtensionList = wx.ListBox(self.LeftFrame, style=wx.LB_SINGLE | wx.LB_SORT)
+        self.reloadExtensionList(parent)
+        self.ExtensionList.Bind(wx.EVT_LISTBOX, lambda _: self.update(self.ExtensionList.GetStringSelection(), parent))
+        self.AddButton = wx.Button(self.LeftFrame, wx.ID_ADD)
+        self.AddButton.Bind(wx.EVT_BUTTON, lambda _: self.add(dialog, parent))
+        self.RemoveButton = wx.Button(self.LeftFrame, wx.ID_REMOVE)
+        self.RemoveButton.Bind(wx.EVT_BUTTON, lambda _: self.remove(self.ExtensionList.GetStringSelection(), dialog, parent))
+        self.OpenFolderButton = wx.Button(self.LeftFrame, label="Open Extension Folder")
+        self.OpenFolderButton.Bind(wx.EVT_BUTTON, lambda _: self.openFolder(parent))
+        if platform.system() not in ("Windows", "Darwin"):
+            if not shutil.which("xdg-open"):
+                self.OpenFolderButton.Disable()
+        self.ResetFolderButton = wx.Button(self.LeftFrame, label="Reset Extension Folder")
+        self.ResetFolderButton.Bind(wx.EVT_BUTTON, lambda _: self.resetFolder(parent))
+        self.GalleryButton = wx.adv.CommandLinkButton(self.LeftFrame, mainLabel="Get more Extensions", note="Online")
+        self.LeftSizer = wx.GridBagSizer(10, 10)
+        self.LeftSizer.AddGrowableRow(0)
+        self.LeftSizer.AddGrowableCol(0)
+        self.LeftSizer.Add(self.ExtensionList, pos=(0, 0), span=(1, 2), flag=wx.EXPAND)
+        self.LeftSizer.Add(self.AddButton, pos=(1, 0), flag=wx.EXPAND)
+        self.LeftSizer.Add(self.RemoveButton, pos=(1, 1), flag=wx.EXPAND)
+        self.LeftSizer.Add(self.OpenFolderButton, pos=(2, 0), span=(1, 2), flag=wx.EXPAND)
+        self.LeftSizer.Add(self.ResetFolderButton, pos=(3, 0), span=(1, 2), flag=wx.EXPAND)
+        self.LeftSizer.Add(self.GalleryButton, pos=(4, 0), span=(1, 2), flag=wx.EXPAND)
+        self.LeftSizer.AddGrowableCol(1)
+        self.LeftFrame.SetSizerAndFit(self.LeftSizer)
+        # Right Frame
+        self.RightFrame = wx.Panel(self.Splitter)
+        self.label = wx.StaticText(self.RightFrame, label="Welcome, this is the new extension system.\nWell, there is no documentation so far...\nAlso I might still change major stuff when it comes to the extension API.")
+        self.btn = wx.Button(self.RightFrame, label="See what's going on at GitHub!")
+        self.btn.Bind(wx.EVT_BUTTON, lambda _: webbrowser.open_new("https://github.com/karl152/PraktiCalc/commits/main/"))
+        self.RightSizer = wx.GridBagSizer(10, 10)
+        self.RightSizer.AddGrowableRow(0)
+        self.RightSizer.AddGrowableCol(0)
+        self.RightSizer.Add(self.label, pos=(0, 0))
+        self.RightSizer.Add(self.btn, pos=(1, 1))
+        self.RightFrame.SetSizerAndFit(self.RightSizer)
+        # General stuff
+        self.update(self.ExtensionList.GetStringSelection(), parent)
         self.sizer = wx.GridBagSizer()
-        self.sizer.Add(self.label, pos=(0, 0))
-        self.sizer.Add(self.btn, pos=(1, 1))
-        self.SetSizerAndFit(self.sizer)"""
+        self.sizer.AddGrowableRow(0)
+        self.sizer.AddGrowableCol(0)
+        self.sizer.Add(self.Splitter, pos=(0, 0), flag=wx.EXPAND, border=5)
+        self.Splitter.SplitVertically(self.LeftFrame, self.RightFrame, 50)
+        self.SetSizerAndFit(self.sizer)
+    def reloadExtensionList(self, parent):
+        SelectedXT = self.ExtensionList.GetStringSelection()
+        self.ExtensionList.Clear()
+        for file in parent.FolderPath.iterdir():
+            if file.suffix == ".py":
+                self.ExtensionList.Append(file.stem)
+        if SelectedXT != "":
+            try:
+                self.ExtensionList.SetStringSelection(SelectedXT)
+            except:
+                pass
+    def add(self, dialog, parent):
+        pass
+    def remove(self, extension, dialog, parent):
+        if extension == "":
+            dialog.error("No extension was selected for removal!", parent)
+            return
+        else:
+            Path(parent.FolderPath / f"{extension}.py").unlink()
+            Path(parent.FolderPath / f"{extension}.ini").unlink(missing_ok=True)
+            Path(parent.FolderPath / f"{extension}.txt").unlink(missing_ok=True)
+            self.reloadExtensionList(parent)
+    def update(self, selection, parent):
+        if selection == "":
+            self.RemoveButton.Disable()
+            self.label.SetLabel("Welcome, this will be the new extension manager.\nWell, there is not much so far...\nAlso I might still change major stuff when it comes to the extension API.")
+        else:
+            self.RemoveButton.Enable()
+            text = f"- {selection.upper()} -\n"
+            if Path(parent.FolderPath / f"{selection}.ini").exists():
+                metadata = configparser.ConfigParser()
+                metadata.read(Path(parent.FolderPath / f"{selection}.ini"), encoding="utf-8")
+                text = f"- {metadata["Metadata"]["name"]} {metadata["Metadata"]["version"]} -\n"
+                text += f"{metadata["Metadata"]["description"]}\n\n"
+            self.label.SetLabel(text)
+    def openFolder(self, parent):
+        if platform.system() == "Windows":
+            subprocess.Popen(["explorer", str(parent.FolderPath)])
+        elif platform.system() == "Darwin":
+            subprocess.Popen(["open", str(parent.FolderPath)])
+        else:
+            subprocess.Popen(["xdg-open", str(parent.FolderPath)])
+    def resetFolder(self, parent):
+        shutil.rmtree(parent.FolderPath)
+        parent.Close()"""
             Metadata = configparser.ConfigParser()
             Metadata["PraktiCalcExtension"] = {"extensionspec": "1.0"}
             Metadata["Metadata"] = {"name": "Extension Manager",
-                                                    "version": "0.1",
+                                                    "version": "0.2",
                                                     "filename": "ExtensionManager.py",
                                                     "author": "Karl Wesseler",
                                                     "description": "The PraktiCalc Extension Manager",
