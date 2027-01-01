@@ -703,8 +703,8 @@ class ExtensionWindow(wx.Frame):
             return
         # Updates for embedded extensions
         BuiltInExtensions = {
-            "ExtensionManager": "0.2",
-            "DecimalConverter": "2.0"
+            "ExtensionManager": "0.3",
+            "DecimalConverter": "0.2"
             }
         Updaters = (self.updateExtensionManager, self.updateDecimalConverter)
         for index, extension in enumerate(BuiltInExtensions):
@@ -796,27 +796,28 @@ class ExtensionWindow(wx.Frame):
         self.deleteExistingExtension("ExtensionManager")
         if not Path(self.FolderPath / "ExtensionManager.py").exists():
             Code = r"""# PraktiCalc Extension Manager
-# Copyright (C) 2026 Karl Wesseler
+# Copyright (C) 2026-2027 Karl Wesseler
 # SPDX-License-Identifier: GPL-3.0-only
 
-import wx, wx.adv, subprocess, shutil, platform, webbrowser, configparser
+import wx, wx.adv, wx.propgrid, subprocess, shutil, platform, webbrowser, configparser
 from pathlib import Path
 
 class ExtensionManager(wx.Panel):
     def __init__(self, tabs, parent, mainWin, calculator, dialog):
         super().__init__(tabs)
+        self.FolderPath = parent.FolderPath
         self.Splitter = wx.SplitterWindow(self)
         # Left Frame
         self.LeftFrame = wx.Panel(self.Splitter)
         self.ExtensionList = wx.ListBox(self.LeftFrame, style=wx.LB_SINGLE | wx.LB_SORT)
-        self.reloadExtensionList(parent)
-        self.ExtensionList.Bind(wx.EVT_LISTBOX, lambda _: self.update(self.ExtensionList.GetStringSelection(), parent))
+        self.reloadExtensionList()
+        self.ExtensionList.Bind(wx.EVT_LISTBOX, lambda _: self.update(self.ExtensionList.GetStringSelection()))
         self.AddButton = wx.Button(self.LeftFrame, wx.ID_ADD)
         self.AddButton.Bind(wx.EVT_BUTTON, lambda _: self.add(dialog, parent))
         self.RemoveButton = wx.Button(self.LeftFrame, wx.ID_REMOVE)
-        self.RemoveButton.Bind(wx.EVT_BUTTON, lambda _: self.remove(self.ExtensionList.GetStringSelection(), dialog, parent))
+        self.RemoveButton.Bind(wx.EVT_BUTTON, lambda _: self.remove(self.ExtensionList.GetStringSelection(), dialog))
         self.OpenFolderButton = wx.Button(self.LeftFrame, label="Open Extension Folder")
-        self.OpenFolderButton.Bind(wx.EVT_BUTTON, lambda _: self.openFolder(parent))
+        self.OpenFolderButton.Bind(wx.EVT_BUTTON, lambda _: self.openFolder())
         if platform.system() not in ("Windows", "Darwin"):
             if not shutil.which("xdg-open"):
                 self.OpenFolderButton.Disable()
@@ -836,27 +837,36 @@ class ExtensionManager(wx.Panel):
         self.LeftFrame.SetSizerAndFit(self.LeftSizer)
         # Right Frame
         self.RightFrame = wx.Panel(self.Splitter)
-        self.label = wx.StaticText(self.RightFrame, label="Welcome, this is the new extension system.\nWell, there is no documentation so far...\nAlso I might still change major stuff when it comes to the extension API.")
+        self.banner = wx.adv.BannerWindow(self.RightFrame, dir=wx.TOP)
+        self.banner.SetGradient(wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW), wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOWFRAME))
+        self.banner.SetText("Welcome, this is the new extension system.", "Well, there is no documentation so far...\nAlso I might still change major stuff when it comes to the extension API.")
+        self.MetaConfig = wx.propgrid.PropertyGridManager(self.RightFrame)
+        self.DescriptionText = wx.TextCtrl(self.RightFrame, style=wx.TE_MULTILINE | wx.TE_READONLY)
+        MonospaceFont = wx.Font(10, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL)
+        self.DescriptionText.SetFont(MonospaceFont)
         self.btn = wx.Button(self.RightFrame, label="See what's going on at GitHub!")
         self.btn.Bind(wx.EVT_BUTTON, lambda _: webbrowser.open_new("https://github.com/karl152/PraktiCalc/commits/main/"))
         self.RightSizer = wx.GridBagSizer(10, 10)
-        self.RightSizer.AddGrowableRow(0)
+        self.RightSizer.AddGrowableRow(1)
+        self.RightSizer.AddGrowableRow(2)
         self.RightSizer.AddGrowableCol(0)
-        self.RightSizer.Add(self.label, pos=(0, 0))
-        self.RightSizer.Add(self.btn, pos=(1, 1))
+        self.RightSizer.Add(self.banner, pos=(0, 0))
+        self.RightSizer.Add(self.MetaConfig, pos=(1, 0), flag=wx.EXPAND)
+        self.RightSizer.Add(self.DescriptionText, pos=(2, 0), flag=wx.EXPAND)
+        self.RightSizer.Add(self.btn, pos=(3, 1))
         self.RightFrame.SetSizerAndFit(self.RightSizer)
         # General stuff
-        self.update(self.ExtensionList.GetStringSelection(), parent)
+        self.update(self.ExtensionList.GetStringSelection())
         self.sizer = wx.GridBagSizer()
         self.sizer.AddGrowableRow(0)
         self.sizer.AddGrowableCol(0)
         self.sizer.Add(self.Splitter, pos=(0, 0), flag=wx.EXPAND, border=5)
         self.Splitter.SplitVertically(self.LeftFrame, self.RightFrame, 50)
         self.SetSizerAndFit(self.sizer)
-    def reloadExtensionList(self, parent):
+    def reloadExtensionList(self):
         SelectedXT = self.ExtensionList.GetStringSelection()
         self.ExtensionList.Clear()
-        for file in parent.FolderPath.iterdir():
+        for file in self.FolderPath.iterdir():
             if file.suffix == ".py":
                 self.ExtensionList.Append(file.stem)
         if SelectedXT != "":
@@ -866,62 +876,99 @@ class ExtensionManager(wx.Panel):
                 pass
     def add(self, dialog, parent):
         pass
-    def remove(self, extension, dialog, parent):
+    def remove(self, extension, dialog):
         if extension == "":
             dialog.error("No extension was selected for removal!", parent)
             return
         else:
-            Path(parent.FolderPath / f"{extension}.py").unlink()
-            Path(parent.FolderPath / f"{extension}.ini").unlink(missing_ok=True)
-            Path(parent.FolderPath / f"{extension}.txt").unlink(missing_ok=True)
-            self.reloadExtensionList(parent)
-    def update(self, selection, parent):
+            Path(self.FolderPath / f"{extension}.py").unlink()
+            Path(self.FolderPath / f"{extension}.ini").unlink(missing_ok=True)
+            Path(self.FolderPath / f"{extension}.txt").unlink(missing_ok=True)
+            self.reloadExtensionList()
+    def update(self, selection):
         if selection == "":
             self.RemoveButton.Disable()
-            self.label.SetLabel("Welcome, this will be the new extension manager.\nWell, there is not much so far...\nAlso I might still change major stuff when it comes to the extension API.")
+            self.banner.SetText("Welcome, this will be the new extension manager.", "Well, there is not much so far...\nAlso I might still change major stuff when it comes to the extension API.")
+            self.MetaConfig.Clear()
+            self.DescriptionText.SetValue("")
         else:
             self.RemoveButton.Enable()
-            text = f"- {selection.upper()} -\n"
-            if Path(parent.FolderPath / f"{selection}.ini").exists():
+            name = selection.upper()
+            description = ""
+            self.MetaConfig.Clear()
+            self.DescriptionText.SetValue("")
+            if Path(self.FolderPath / f"{selection}.ini").exists():
                 metadata = configparser.ConfigParser()
-                metadata.read(Path(parent.FolderPath / f"{selection}.ini"), encoding="utf-8")
-                text = f"- {metadata["Metadata"]["name"]} {metadata["Metadata"]["version"]} -\n"
-                text += f"{metadata["Metadata"]["description"]}\n\n"
-            self.label.SetLabel(text)
-    def openFolder(self, parent):
+                metadata.read(Path(self.FolderPath / f"{selection}.ini"), encoding="utf-8")
+                name = metadata["Metadata"]["name"]
+                description = metadata["Metadata"]["description"]
+                self.MetaConfig.AddPage("Properties")
+                self.MetaConfig.Append(wx.propgrid.PropertyCategory("Metadata"))
+                for el in ("version", "author", "license", "website", "filename"):
+                    self.MetaConfig.Append(wx.propgrid.StringProperty(el.capitalize(), value=metadata["Metadata"][el], name=";"+el))
+                    self.MetaConfig.SetPropertyReadOnly(";"+el)
+                self.MetaConfig.Append(wx.propgrid.PropertyCategory("Compatibility"))
+                for el in (("minprakticalc", "Minimal PraktiCalc version"), ("maxprakticalc", "Maximal PraktiCalc version"), ("minpython", "Minimal Python version"), ("maxpython", "Maximal Python version")):
+                    self.MetaConfig.Append(wx.propgrid.StringProperty(el[1], value=metadata["Compatibility"][el[0]], name=";"+el[0]))
+                    self.MetaConfig.SetPropertyReadOnly(";"+el[0])
+                self.MetaConfig.Append(wx.propgrid.PropertyCategory("Verification"))
+                for key in metadata["Verification"]:
+                    self.MetaConfig.Append(wx.propgrid.StringProperty(key.upper(), value=metadata["Verification"][key], name=";"+key))
+                    self.MetaConfig.SetPropertyReadOnly(";"+key)
+                self.MetaConfig.Append(wx.propgrid.PropertyCategory("Configuration"))
+                for key in metadata["Configuration"]:
+                    prop = self.MetaConfig.Append(wx.propgrid.StringProperty(key, value=metadata["Configuration"][key], name=key))
+                for e in ("Compatibility", "Verification"):
+                    self.MetaConfig.Collapse(e)
+                self.MetaConfig.Bind(wx.propgrid.EVT_PG_CHANGED, self.changeProperty)
+            if Path(self.FolderPath / f"{selection}.txt").exists():
+                with open(Path(self.FolderPath / f"{selection}.txt"), "r", encoding="utf-8") as txt:
+                    self.DescriptionText.SetValue(txt.read())
+            self.banner.SetText(name, description)
+    def changeProperty(self, event):
+        extension = self.ExtensionList.GetStringSelection()
+        prop = event.GetProperty()
+        data = configparser.ConfigParser()
+        data.read(Path(self.FolderPath / f"{extension}.ini"), encoding="utf-8")
+        data["Configuration"][prop.GetName()] = prop.GetValueAsString()
+        with open(Path(self.FolderPath / f"{extension}.ini"), "w", encoding="utf-8") as file:
+            data.write(file)
+    def openFolder(self):
         if platform.system() == "Windows":
-            subprocess.Popen(["explorer", str(parent.FolderPath)])
+            subprocess.Popen(["explorer", str(self.FolderPath)])
         elif platform.system() == "Darwin":
-            subprocess.Popen(["open", str(parent.FolderPath)])
+            subprocess.Popen(["open", str(self.FolderPath)])
         else:
-            subprocess.Popen(["xdg-open", str(parent.FolderPath)])
+            subprocess.Popen(["xdg-open", str(self.FolderPath)])
     def resetFolder(self, parent):
-        shutil.rmtree(parent.FolderPath)
-        parent.Close()"""
+        shutil.rmtree(self.FolderPath)
+        parent.Close()
+"""
             Metadata = configparser.ConfigParser()
             Metadata["PraktiCalcExtension"] = {"extensionspec": "1.0"}
             Metadata["Metadata"] = {"name": "Extension Manager",
-                                                    "version": "0.2",
-                                                    "filename": "ExtensionManager.py",
-                                                    "author": "Karl Wesseler",
-                                                    "description": "The PraktiCalc Extension Manager",
-                                                    "color": "",
-                                                    "website": "",
-                                                    "requiresinternet": "false"
-                                                    }
+                                    "version": "0.3",
+                                    "filename": "ExtensionManager.py",
+                                    "author": "Karl Wesseler",
+                                    "license": "GPL-3.0-only",
+                                    "description": "The PraktiCalc Extension Manager",
+                                    "color": "",
+                                    "website": "",
+                                    "requiresinternet": "false"
+                                    }
             Metadata["Compatibility"] = {"minprakticalc": "1.6",
-                                                         "maxprakticalc": "default",
-                                                         "minpython": "default",
-                                                         "maxpython": "default"
-                                                         }
+                                         "maxprakticalc": "default",
+                                         "minpython": "default",
+                                         "maxpython": "default"
+                                         }
             Metadata["Verification"] = {"sha256": "",
-                                                        "sha2512": "",
-                                                        "sha3512": "",
-                                                        "adler32": "",
-                                                        "md6": ""
-                                                        }
+                                        "sha2512": "",
+                                        "sha3512": "",
+                                        "adler32": "",
+                                        "md6": ""
+                                        }
             Metadata["Configuration"] = {"key": "value"} # example
-            Description = "A placeholder for the new extension manager"
+            Description = "placeholder description for the rewritten extension manager for PraktiCalc 1.6\n(still WIP)"
             self.writeExtension("ExtensionManager", Code, Metadata, Description)
     def updateDecimalConverter(self):
         self.deleteExistingExtension("DecimalConverter")
@@ -977,25 +1024,26 @@ class DecimalConverter(wx.Panel):
             Metadata = configparser.ConfigParser()
             Metadata["PraktiCalcExtension"] = {"extensionspec": "1.0"}
             Metadata["Metadata"] = {"name": "Decimal Converter",
-                                                    "version": "2.0",
-                                                    "filename": "DecimalConverter.py",
-                                                    "author": "Karl Wesseler",
-                                                    "description": "The PraktiCalc Decimal Converter",
-                                                    "color": "",
-                                                    "website": "",
-                                                    "requiresinternet": "false"
-                                                    }
+                                    "version": "0.2",
+                                    "filename": "DecimalConverter.py",
+                                    "author": "Karl Wesseler",
+                                    "license": "GPL-3.0-only",
+                                    "description": "The PraktiCalc Decimal Converter",
+                                    "color": "",
+                                    "website": "",
+                                    "requiresinternet": "false"
+                                    }
             Metadata["Compatibility"] = {"minprakticalc": "1.6",
-                                                         "maxprakticalc": "default",
-                                                         "minpython": "default",
-                                                         "maxpython": "default"
-                                                         }
+                                         "maxprakticalc": "default",
+                                         "minpython": "default",
+                                         "maxpython": "default"
+                                         }
             Metadata["Verification"] = {"sha256": "",
-                                                        "sha2512": "",
-                                                        "sha3512": "",
-                                                        "adler32": "",
-                                                        "md6": ""
-                                                        }
+                                        "sha2512": "",
+                                        "sha3512": "",
+                                        "adler32": "",
+                                        "md6": ""
+                                        }
             Metadata["Configuration"] = {"key": "value"} # example
             Description = "The Decimal Converter, present in PraktiCalc like always.\n\nChangelog:\nv2.0: rewrote the entire extension for PraktiCalc 1.6, added multiline output, removed OK button"
             self.writeExtension("DecimalConverter", Code, Metadata, Description)
